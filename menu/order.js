@@ -1,5 +1,6 @@
 (() => {
   const storageKey = "heixiang-menu-local-order-v1";
+  const hero = document.querySelector(".hero");
   const nav = document.querySelector(".category-nav");
   const menu = document.querySelector(".menu");
   const categories = Array.from(document.querySelectorAll(".category"));
@@ -8,24 +9,25 @@
   if (!nav || !menu || categories.length === 0) return;
 
   const cart = readCart();
+  const itemsById = new Map();
+  const productsById = new Map();
   let activeCategory = null;
   let cartOpen = false;
+  let openProductId = null;
+
+  makeCompactHeader();
 
   const categoryData = categories.map((section, index) => ({
     index,
     label: section.querySelector("h2")?.textContent?.trim() || `系列 ${index + 1}`,
     count: section.querySelector(".category-heading span")?.textContent?.replace(/\s/g, "") || "",
     section,
+    products: prepareCategory(section, index),
   }));
 
   nav.className = "order-home";
   nav.setAttribute("aria-label", "选择点单系列");
   nav.innerHTML = `
-    <div class="order-home-copy">
-      <p class="order-kicker">营业员本地点单</p>
-      <h2>先选一个系列</h2>
-      <p>选好后可直接为顾客加减商品；订单只保存在这台设备，不会上传。</p>
-    </div>
     <div class="category-grid" role="list"></div>
     <div class="selection-toolbar" hidden></div>
   `;
@@ -36,8 +38,6 @@
     makeCategoryButton({ label: "全部商品", count: "146 项", index: "all", tone: "all" }),
     ...categoryData.map((category) => makeCategoryButton(category)),
   );
-
-  categoryData.forEach((category) => prepareRows(category));
 
   const cartBar = document.createElement("aside");
   cartBar.className = "order-cart";
@@ -52,8 +52,24 @@
   `;
   footer?.before(cartBar);
 
+  const specSheet = document.createElement("section");
+  specSheet.className = "spec-sheet";
+  specSheet.hidden = true;
+  specSheet.innerHTML = `
+    <button class="spec-sheet-backdrop" type="button" aria-label="关闭规格选择" data-close-spec></button>
+    <div class="spec-dialog" role="dialog" aria-modal="true" aria-labelledby="spec-title">
+      <div class="spec-dialog-head">
+        <div><p>选择规格</p><h2 id="spec-title"></h2></div>
+        <button type="button" class="spec-close" aria-label="关闭规格选择" data-close-spec>×</button>
+      </div>
+      <div class="spec-options"></div>
+    </div>
+  `;
+  footer?.before(specSheet);
+
   const cartSummary = cartBar.querySelector(".cart-summary");
   const cartPanel = cartBar.querySelector(".cart-panel");
+
   cartSummary.addEventListener("click", () => {
     cartOpen = !cartOpen;
     renderCart();
@@ -61,34 +77,48 @@
 
   grid.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-category]");
-    if (!button) return;
-    setCategory(button.dataset.category);
+    if (button) setCategory(button.dataset.category);
   });
 
   toolbar.addEventListener("click", (event) => {
-    if (event.target.closest("button[data-change-category]")) {
-      nav.classList.remove("is-compact");
-      grid.hidden = false;
-      toolbar.hidden = true;
-      nav.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
+    if (event.target.closest("button[data-change-category]")) setCategory(null);
   });
 
   menu.addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-item-id]");
-    if (!button) return;
-    const { itemId, change } = button.dataset;
-    updateQuantity(itemId, Number(change));
+    const productButton = event.target.closest("button[data-product-id]");
+    if (productButton) {
+      openSpecPicker(productButton.dataset.productId);
+      return;
+    }
+    const quantityButton = event.target.closest("button[data-item-id]");
+    if (quantityButton) updateQuantity(quantityButton.dataset.itemId, Number(quantityButton.dataset.change));
   });
 
   cartPanel.addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-item-id]");
-    if (!button) return;
-    updateQuantity(button.dataset.itemId, Number(button.dataset.change));
+    const quantityButton = event.target.closest("button[data-item-id]");
+    if (quantityButton) updateQuantity(quantityButton.dataset.itemId, Number(quantityButton.dataset.change));
+  });
+
+  specSheet.addEventListener("click", (event) => {
+    if (event.target.closest("[data-close-spec]")) {
+      closeSpecPicker();
+      return;
+    }
+    const variantButton = event.target.closest("button[data-variant-id]");
+    if (variantButton) {
+      updateQuantity(variantButton.dataset.variantId, 1);
+      closeSpecPicker();
+    }
   });
 
   setCategory(null);
   renderCart();
+
+  function makeCompactHeader() {
+    if (!hero) return;
+    hero.classList.add("order-header");
+    hero.innerHTML = `<div class="hero-inner"><h1>黑象小酒馆 · 点单</h1></div>`;
+  }
 
   function makeCategoryButton({ label, count, index, tone = "" }) {
     const button = document.createElement("button");
@@ -100,80 +130,156 @@
     return button;
   }
 
-  function prepareRows(category) {
-    const rows = Array.from(category.section.querySelectorAll("tbody tr"));
-    const headRow = category.section.querySelector("thead tr");
-    const orderHead = document.createElement("th");
-    orderHead.scope = "col";
-    orderHead.className = "order-col-head";
-    orderHead.textContent = "点单";
-    headRow?.append(orderHead);
+  function prepareCategory(section, categoryIndex) {
+    const rows = Array.from(section.querySelectorAll("tbody tr"));
+    const groups = new Map();
 
     rows.forEach((row, rowIndex) => {
       const cells = row.querySelectorAll("td");
       const item = {
-        id: `${category.index}-${rowIndex}`,
-        category: category.label,
+        id: `${categoryIndex}-${rowIndex}`,
+        category: section.querySelector("h2")?.textContent?.trim() || "未分类",
         name: cells[0]?.textContent?.trim() || "未命名商品",
         spec: cells[1]?.textContent?.trim() || "标准",
         unit: cells[2]?.textContent?.trim() || "份",
         price: Number((cells[3]?.textContent || "").replace(/[^\d.]/g, "")) || 0,
       };
-      row.dataset.itemId = item.id;
-      row.dataset.item = JSON.stringify(item);
-      const orderCell = document.createElement("td");
-      orderCell.className = "order-control-cell";
-      orderCell.innerHTML = quantityControl(item.id, cart[item.id]?.quantity || 0);
-      row.append(orderCell);
+      itemsById.set(item.id, item);
+      const group = groups.get(item.name) || [];
+      group.push(item);
+      groups.set(item.name, group);
     });
+
+    const products = Array.from(groups.values()).map((variants, productIndex) => {
+      const product = {
+        id: `product-${categoryIndex}-${productIndex}`,
+        name: variants[0].name,
+        variants,
+      };
+      productsById.set(product.id, product);
+      return product;
+    });
+
+    const headRow = section.querySelector("thead tr");
+    if (headRow) {
+      headRow.innerHTML = "<th scope=\"col\">商品</th><th scope=\"col\">规格</th><th scope=\"col\">单位</th><th scope=\"col\">价格</th><th scope=\"col\" class=\"order-col-head\">点单</th>";
+    }
+
+    const body = section.querySelector("tbody");
+    if (body) body.innerHTML = products.map(renderProductRow).join("");
+    return products;
+  }
+
+  function renderProductRow(product) {
+    if (product.variants.length === 1) {
+      const item = product.variants[0];
+      return `
+        <tr data-item-id="${item.id}">
+          <td>${escapeHtml(item.name)}</td>
+          <td>${escapeHtml(item.spec)}</td>
+          <td>${escapeHtml(item.unit)}</td>
+          <td class="price">${formatPrice(item.price)}</td>
+          <td class="order-control-cell">${quantityControl(item.id, cart[item.id]?.quantity || 0)}</td>
+        </tr>
+      `;
+    }
+
+    const prices = product.variants.map((variant) => variant.price);
+    const units = [...new Set(product.variants.map((variant) => variant.unit))];
+    return `
+      <tr class="has-specs" data-product-row="${product.id}">
+        <td>${escapeHtml(product.name)}</td>
+        <td><span class="spec-hint">${product.variants.length} 种规格可选</span></td>
+        <td>${escapeHtml(units.length === 1 ? units[0] : "—")}</td>
+        <td class="price">${formatPrice(Math.min(...prices))} 起</td>
+        <td class="order-control-cell">${specPickerControl(product)}</td>
+      </tr>
+    `;
+  }
+
+  function specPickerControl(product) {
+    const selected = product.variants.reduce((total, item) => total + (cart[item.id]?.quantity || 0), 0);
+    return `
+      <button type="button" class="spec-picker-trigger" data-product-id="${product.id}">
+        <span class="product-picked">${selected ? `已选 ${selected} 件` : "选规格"}</span>
+        <small>${product.variants.map((item) => escapeHtml(item.spec)).join(" · ")}</small>
+      </button>
+    `;
   }
 
   function setCategory(next) {
     activeCategory = next;
     const showAll = next === "all";
     categoryData.forEach((category) => {
-      const shouldShow = showAll || String(category.index) === next;
-      category.section.hidden = !shouldShow;
+      category.section.hidden = next === null || !(showAll || String(category.index) === next);
     });
 
-    const selectedName = showAll
-      ? "全部商品"
-      : categoryData.find((category) => String(category.index) === next)?.label;
-
     if (next === null) {
-      categories.forEach((category) => { category.hidden = true; });
       nav.classList.remove("is-compact");
       grid.hidden = false;
       toolbar.hidden = true;
-    } else {
-      nav.classList.add("is-compact");
-      grid.hidden = true;
-      toolbar.hidden = false;
-      toolbar.innerHTML = `<strong>当前：${escapeHtml(selectedName || "系列")}</strong><button type="button" data-change-category>切换系列</button>`;
-      menu.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
     }
 
-    nav.querySelectorAll("button[data-category]").forEach((button) => {
-      button.classList.toggle("is-selected", button.dataset.category === next);
-    });
+    const selectedName = showAll
+      ? "全部商品"
+      : categoryData.find((category) => String(category.index) === next)?.label || "系列";
+    nav.classList.add("is-compact");
+    grid.hidden = true;
+    toolbar.hidden = false;
+    toolbar.innerHTML = `<strong>${escapeHtml(selectedName)}</strong><button type="button" data-change-category>返回分类</button>`;
+    menu.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function openSpecPicker(productId) {
+    const product = productsById.get(productId);
+    if (!product) return;
+    openProductId = productId;
+    specSheet.querySelector("#spec-title").textContent = product.name;
+    specSheet.querySelector(".spec-options").innerHTML = product.variants.map((item) => {
+      const selected = cart[item.id]?.quantity || 0;
+      return `
+        <button type="button" class="spec-option" data-variant-id="${item.id}">
+          <span><strong>${escapeHtml(item.spec)}</strong><small>${escapeHtml(item.unit)}</small></span>
+          <span><b>${formatPrice(item.price)}</b>${selected ? `<em>已选 ${selected} 件</em>` : ""}</span>
+        </button>
+      `;
+    }).join("");
+    specSheet.hidden = false;
+    document.body.classList.add("spec-sheet-open");
+    specSheet.querySelector(".spec-option")?.focus();
+  }
+
+  function closeSpecPicker() {
+    openProductId = null;
+    specSheet.hidden = true;
+    document.body.classList.remove("spec-sheet-open");
   }
 
   function updateQuantity(itemId, change) {
-    const row = document.querySelector(`tr[data-item-id="${CSS.escape(itemId)}"]`);
-    const item = row?.dataset.item ? JSON.parse(row.dataset.item) : cart[itemId];
+    const item = itemsById.get(itemId) || cart[itemId];
     if (!item) return;
     const nextQuantity = Math.max(0, (cart[itemId]?.quantity || 0) + change);
-    if (nextQuantity === 0) {
-      delete cart[itemId];
-    } else {
-      cart[itemId] = { ...item, quantity: nextQuantity };
-    }
+    if (nextQuantity === 0) delete cart[itemId];
+    else cart[itemId] = { ...item, quantity: nextQuantity };
     saveCart();
+
     document.querySelectorAll(`[data-item-id="${CSS.escape(itemId)}"]`).forEach((node) => {
       const control = node.closest(".order-control-cell");
       if (control) control.innerHTML = quantityControl(itemId, nextQuantity);
     });
+    refreshProductControls();
     renderCart();
+  }
+
+  function refreshProductControls() {
+    productsById.forEach((product) => {
+      if (product.variants.length < 2) return;
+      const selected = product.variants.reduce((total, item) => total + (cart[item.id]?.quantity || 0), 0);
+      document.querySelectorAll(`button[data-product-id="${CSS.escape(product.id)}"] .product-picked`).forEach((label) => {
+        label.textContent = selected ? `已选 ${selected} 件` : "选规格";
+      });
+    });
   }
 
   function renderCart() {
@@ -202,7 +308,7 @@
         </ul>
         <div class="cart-grand-total"><span>合计</span><strong>${formatPrice(total)}</strong></div>
       `
-      : `<div class="cart-empty">还没有加入商品。选择一个系列后，点击“+”开始点单。</div>`;
+      : `<div class="cart-empty">还没有加入商品。选择一个分类后，开始点单。</div>`;
   }
 
   function quantityControl(itemId, quantity) {
