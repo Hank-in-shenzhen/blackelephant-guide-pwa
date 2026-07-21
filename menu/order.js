@@ -162,7 +162,7 @@
 
     const headRow = section.querySelector("thead tr");
     if (headRow) {
-      headRow.innerHTML = "<th scope=\"col\">商品</th><th scope=\"col\">规格</th><th scope=\"col\">单位</th><th scope=\"col\">价格</th><th scope=\"col\" class=\"order-col-head\">点单</th>";
+      headRow.innerHTML = "<th scope=\"col\">商品</th><th scope=\"col\">规格与单位</th><th scope=\"col\">价格</th><th scope=\"col\" class=\"order-col-head\">点单</th>";
     }
 
     const body = section.querySelector("tbody");
@@ -176,25 +176,37 @@
       return `
         <tr data-item-id="${item.id}">
           <td>${escapeHtml(item.name)}</td>
-          <td>${escapeHtml(item.spec)}</td>
-          <td>${escapeHtml(item.unit)}</td>
+          <td>${formatSpecAndUnit(item)}</td>
           <td class="price">${formatPrice(item.price)}</td>
           <td class="order-control-cell">${quantityControl(item.id, cart[item.id]?.quantity || 0)}</td>
         </tr>
       `;
     }
 
-    const prices = product.variants.map((variant) => variant.price);
-    const units = [...new Set(product.variants.map((variant) => variant.unit))];
     return `
       <tr class="has-specs" data-product-row="${product.id}">
         <td>${escapeHtml(product.name)}</td>
-        <td><span class="spec-hint">${product.variants.length} 种规格可选</span></td>
-        <td>${escapeHtml(units.length === 1 ? units[0] : "—")}</td>
-        <td class="price">${formatPrice(Math.min(...prices))} 起</td>
+        <td>${variantSpecList(product.variants)}</td>
+        <td class="price">${variantPriceList(product.variants)}</td>
         <td class="order-control-cell">${specPickerControl(product)}</td>
       </tr>
     `;
+  }
+
+  function formatSpecAndUnit(item) {
+    const spec = escapeHtml(item.spec);
+    const unit = escapeHtml(item.unit);
+    return unit && unit !== item.spec ? `${spec}<small class="inline-unit">${unit}</small>` : spec;
+  }
+
+  function variantSpecList(variants) {
+    return `<div class="variant-spec-list">${variants.map((item) => `
+      <span><strong>${escapeHtml(item.spec)}</strong>${item.unit && item.unit !== item.spec ? `<small>${escapeHtml(item.unit)}</small>` : ""}</span>
+    `).join("")}</div>`;
+  }
+
+  function variantPriceList(variants) {
+    return `<div class="variant-price-list">${variants.map((item) => `<strong>${formatPrice(item.price)}</strong>`).join("")}</div>`;
   }
 
   function specPickerControl(product) {
