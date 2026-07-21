@@ -175,7 +175,7 @@
       const item = product.variants[0];
       return `
         <tr data-item-id="${item.id}">
-          <td>${escapeHtml(item.name)}</td>
+          <td>${productLabel(item.name, product.variants)}</td>
           <td>${formatSpecAndUnit(item)}</td>
           <td class="price">${formatPrice(item.price)}</td>
           <td class="order-control-cell">${quantityControl(item.id, cart[item.id]?.quantity || 0)}</td>
@@ -185,7 +185,7 @@
 
     return `
       <tr class="has-specs" data-product-row="${product.id}">
-        <td>${escapeHtml(product.name)}</td>
+        <td>${productLabel(product.name, product.variants)}</td>
         <td>${variantSpecList(product.variants)}</td>
         <td class="price">${variantPriceList(product.variants)}</td>
         <td class="order-control-cell">${specPickerControl(product)}</td>
@@ -194,9 +194,22 @@
   }
 
   function formatSpecAndUnit(item) {
+    return specLabel(item);
+  }
+
+  function specLabel(item) {
     const spec = escapeHtml(item.spec);
     const unit = escapeHtml(item.unit);
-    return unit && unit !== item.spec ? `${spec}<small class="inline-unit">${unit}</small>` : spec;
+    return unit && unit !== item.spec ? `${spec} · ${unit}` : spec;
+  }
+
+  function productLabel(name, variants) {
+    return `
+      <div class="product-title">${escapeHtml(name)}</div>
+      <div class="product-summary">
+        ${variants.map((item) => `<span><small>${specLabel(item)}</small><b>${formatPrice(item.price)}</b></span>`).join("")}
+      </div>
+    `;
   }
 
   function variantSpecList(variants) {
